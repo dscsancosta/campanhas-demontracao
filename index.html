@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Gestão de Campanhas | YouFast Fantasias</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f5f7; color: #1c1e26; line-height: 1.5; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  section { background: #fff; border: 1px solid #dde0e6; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  h1 { margin-bottom: 4px; } h2 { margin-top: 0; font-size: 1.1rem; }
+  .banner { background: #fff1c2; border: 1px solid #e0b100; padding: 10px; border-radius: 6px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th, td { border-bottom: 1px solid #e6e8ed; padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { background: #eef0f5; }
+  input[type=number] { width: 90px; padding: 5px; }
+  button { background: #2d3277; color: #fff; border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer; margin: 10px 8px 0 0; }
+  button:disabled { opacity: .45; cursor: default; }
+  .ok { color: #137333; font-weight: 600; } .no { color: #a50e0e; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gestão de Campanhas</h1>
+  <p>Ferramenta de uso interno da loja YouFast Fantasias para participar de campanhas da Central de
+     Promoções sem vender abaixo do preço mínimo.</p>
+  <p class="banner"><strong>Demonstração:</strong> anúncios, campanhas e preços fictícios. Esta página não
+     se conecta ao Mercado Livre e não coleta nenhum dado.</p>
+
+  <section>
+    <h2>Como funciona</h2>
+    <ol>
+      <li>O lojista importa uma planilha e indica as colunas de MLB ou SKU e de preço mínimo.</li>
+      <li>A aplicação consulta as campanhas elegíveis e prioriza as que têm aporte do Mercado Livre.</li>
+      <li>Mostra uma pré-análise sem alterar nada.</li>
+      <li>Inclui somente os anúncios confirmados e gera o relatório de aceitos e não aceitos.</li>
+    </ol>
+    <p>A autorização usa OAuth 2.0. As credenciais ficam cifradas em um servidor local da loja.</p>
+  </section>
+
+  <section>
+    <h2>1. Planilha de exemplo</h2>
+    <p>Altere os preços mínimos para ver o resultado mudar.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>MLB</th><th>Produto</th><th>Preço atual</th><th>Preço mínimo (R$)</th></tr></thead>
+      <tbody id="sheet"></tbody>
+    </table></div>
+    <button id="analyze">Analisar</button>
+  </section>
+
+  <section id="results" hidden>
+    <h2>2. Resultado</h2>
+    <p id="summary"></p>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>MLB</th><th>Campanha</th><th>Preço final</th><th>Aporte ML</th><th>Situação</th><th>Motivo</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <button id="apply">Incluir selecionados (simulado)</button>
+    <button id="report">Baixar relatório (CSV)</button>
+  </section>
+</main>
+<script>
+"use strict";
+const ITEMS = [
+  { mlb: "MLB1000000001", name: "Fantasia exemplo A", price: 100, min: 80, offers: [
+    { name: "Ofertas de Dezembro", seller: true, low: 50, high: 95 },
+    { name: "Cofinanciada Natal", price: 85, meli: 5, cost: 10 }] },
+  { mlb: "MLB1000000002", name: "Fantasia exemplo B", price: 100, min: 80, offers: [
+    { name: "Desconto no Pix", price: 70, meli: 8, cost: 22 },
+    { name: "Ofertas de Dezembro", seller: true, low: 50, high: 95 }] },
+  { mlb: "MLB1000000003", name: "Fantasia exemplo C", price: 100, min: 80, offers: [
+    { name: "Preço competitivo", price: 60, meli: 3, cost: 37 }] },
+  { mlb: "MLB1000000004", name: "Fantasia exemplo D", price: 100, min: 80, offers: [] },
+];
+const $ = (id) => document.getElementById(id);
+const money = (v) => v === null ? "" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+let results = [];
+
+function cell(content, className) {
+  const td = document.createElement("td");
+  if (content instanceof Node) td.append(content); else td.textContent = content;
+  if (className) td.className = className;
+  return td;
+}
+function row(cells) {
+  const tr = document.createElement("tr");
+  tr.append(...cells);
+  return tr;
+}
+
+$("sheet").append(...ITEMS.map((item, index) => {
+  const input = document.createElement("input");
+  input.type = "number"; input.min = "0.01"; input.step = "0.01"; input.value = item.min;
+  input.setAttribute("aria-label", `Preço mínimo de ${item.mlb}`);
+  input.addEventListener("input", () => {
+    ITEMS[index].min = Number(input.value);
+    $("results").hidden = true;
+  });
+  return row([cell(item.mlb), cell(item.name), cell(money(item.price)), cell(input)]);
+}));
+
+function decide(item) {
+  const base = { mlb: item.mlb, min: item.min, campaign: "", final: null, meli: null, ok: false };
+  if (!(item.min > 0)) return { ...base, reason: "Preço mínimo inválido." };
+  if (!item.offers.length) return { ...base, reason: "Nenhuma campanha disponível." };
+  const approved = item.offers.map((o) => {
+    if (!o.seller) return o.price >= item.min ? { name: o.name, final: o.price, meli: o.meli, cost: o.cost } : null;
+    const final = Math.max(item.min, o.low);
+    return final <= o.high && final < item.price ? { name: o.name, final, meli: 0, cost: item.price - final } : null;
+  }).filter(Boolean).sort((a, b) => (a.meli > 0 ? 0 : 1) - (b.meli > 0 ? 0 : 1) || a.cost - b.cost);
+  if (!approved.length) return { ...base, reason: "Nenhuma campanha respeita o preço mínimo." };
+  const best = approved[0];
+  return { ...base, ok: true, campaign: best.name, final: best.final, meli: best.meli,
+    reason: best.meli > 0 ? "Campanha com participação do Mercado Livre." : "Campanha sem aporte do Mercado Livre." };
+}
+
+function render() {
+  const accepted = results.filter((r) => r.ok).length;
+  $("summary").textContent = `${accepted} aceitos, ${results.length - accepted} não aceitos.`;
+  $("rows").replaceChildren(...results.map((r) => {
+    let box = "";
+    if (r.status === "ELEGÍVEL") {
+      box = document.createElement("input");
+      box.type = "checkbox"; box.checked = true; box.value = r.mlb;
+      box.setAttribute("aria-label", `Selecionar ${r.mlb}`);
+    }
+    return row([cell(box), cell(r.mlb), cell(r.campaign), cell(money(r.final)), cell(money(r.meli)),
+      cell(r.status, r.ok ? "ok" : "no"), cell(r.reason)]);
+  }));
+  $("apply").disabled = !results.some((r) => r.status === "ELEGÍVEL");
+}
+
+$("analyze").addEventListener("click", () => {
+  results = ITEMS.map((item) => {
+    const r = decide(item);
+    return { ...r, status: r.ok ? "ELEGÍVEL" : "RECUSADO" };
+  });
+  $("results").hidden = false;
+  render();
+});
+
+$("apply").addEventListener("click", () => {
+  const chosen = new Set([...document.querySelectorAll("#rows input:checked")].map((b) => b.value));
+  results = results.map((r) => {
+    if (r.status !== "ELEGÍVEL") return r;
+    return chosen.has(r.mlb)
+      ? { ...r, status: "INCLUÍDO", reason: "Incluído (simulação)." }
+      : { ...r, ok: false, status: "RECUSADO", reason: "Não selecionado." };
+  });
+  render();
+});
+
+$("report").addEventListener("click", () => {
+  const lines = [["MLB", "Preço mínimo", "Situação", "Campanha", "Preço final", "Motivo"],
+    ...results.map((r) => [r.mlb, money(r.min), r.status, r.campaign, money(r.final), r.reason])];
+  const csv = "﻿" + lines.map((l) => l.map((v) => `"${v}"`).join(";")).join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  link.download = "relatorio-demonstracao.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+</script>
+</body>
+</html>
