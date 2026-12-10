@@ -1,2 +1,11 @@
-# campanhas-demontracao
-A solução permitirá acompanhar os preços dos produtos, identificar oportunidades de otimização comercial e realizar ajustes automaticamente com base em regras de negócio previamente configuradas, considerando custos, comissões, tarifas, margens mínimas de lucro e competitividade.
+# Gestão de Campanhas (demonstração)
+
+Ferramenta de uso interno para incluir anúncios em campanhas do Mercado Livre
+respeitando o preço mínimo definido em planilha, após confirmação do lojista.
+
+- Prioriza campanhas com participação do Mercado Livre.
+- Mostra uma pré-análise antes de alterar qualquer preço.
+- Gera relatório de itens aceitos e não aceitos.
+
+Demonstração com dados fictícios:
+https://dscsancosta.github.io/campanhas-demontracao/
